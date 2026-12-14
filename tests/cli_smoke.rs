@@ -182,8 +182,181 @@ fn invalid_cli_calls_exit_nonzero() {
         vec![path_str(&input), "--colors", "257"],
         vec![path_str(&input), "--colors", "16", "--palette", "pico8"],
         vec![path_str(&input), "--dither-strength", "1.5"],
+        vec![path_str(&input), "--fps", "0"],
+        vec![path_str(&input), "--stability", "1.2"],
     ] {
         let out = run(&args);
         assert!(!out.status.success(), "args={args:?} unexpectedly passed");
     }
+}
+
+fn has_ffmpeg() -> bool {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+fn synth_noisy_video_with_audio(path: &Path) {
+    let status = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x506880:s=160x120:r=12:d=1.0,noise=alls=8:allf=t+u,drawbox=x=20+t*80:y=40:w=28:h=28:color=0xf04030:t=fill",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1.0",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success(), "ffmpeg test video synthesis failed");
+}
+
+fn decode_raw_frames(path: &Path, width: u32, height: u32) -> Vec<Vec<u8>> {
+    let out = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "ffmpeg decode failed");
+    let frame_bytes = (width as usize) * (height as usize) * 3;
+    out.stdout
+        .chunks_exact(frame_bytes)
+        .map(|c| c.to_vec())
+        .collect()
+}
+
+fn static_corner_flip_count(frames: &[Vec<u8>], w: u32, _h: u32) -> usize {
+    let mut flips = 0_usize;
+    // Top-right corner (x in 120..w, y in 0..30) is untouched by the moving box.
+    for pair in frames.windows(2) {
+        for y in 0..30_usize {
+            for x in 120..w as usize {
+                let off = (y * w as usize + x) * 3;
+                if pair[0][off..off + 3] != pair[1][off..off + 3] {
+                    flips += 1;
+                }
+            }
+        }
+    }
+    flips
+}
+
+#[test]
+fn video_and_gif_conversion_preserves_audio_and_reduces_flicker() {
+    if !has_ffmpeg() {
+        return;
+    }
+    let temp = TempDir::new("video-e2e");
+    let src_mp4 = temp.path("input.mp4");
+    synth_noisy_video_with_audio(&src_mp4);
+
+    let out_stable = temp.path("stable.mp4");
+    assert_success(&run(&[
+        path_str(&src_mp4),
+        "--width",
+        "64",
+        "--colors",
+        "16",
+        "--scale",
+        "4",
+        "--stability",
+        "0.5",
+        "-o",
+        path_str(&out_stable),
+    ]));
+
+    let probe = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,width,height",
+            "-of",
+            "default=noprint_wrappers=1",
+        ])
+        .arg(&out_stable)
+        .output()
+        .unwrap();
+    assert_success(&probe);
+    let probe_txt = String::from_utf8_lossy(&probe.stdout);
+    assert!(probe_txt.contains("width=256"), "probe={probe_txt}");
+    assert!(probe_txt.contains("height=192"), "probe={probe_txt}");
+    assert!(
+        probe_txt.contains("codec_type=audio"),
+        "expected audio stream: {probe_txt}"
+    );
+
+    let out_no_audio = temp.path("no_audio.mp4");
+    assert_success(&run(&[
+        path_str(&src_mp4),
+        "--width",
+        "64",
+        "--colors",
+        "16",
+        "--scale",
+        "4",
+        "--stability",
+        "0.0",
+        "--no-audio",
+        "-o",
+        path_str(&out_no_audio),
+    ]));
+    let probe_na = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-select_streams",
+            "a:0",
+            "-show_entries",
+            "stream=codec_type",
+            "-of",
+            "default=noprint_wrappers=1",
+        ])
+        .arg(&out_no_audio)
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&probe_na.stdout).contains("codec_type=audio"));
+
+    let frames_stable = decode_raw_frames(&out_stable, 256, 192);
+    let frames_unstable = decode_raw_frames(&out_no_audio, 256, 192);
+    assert!(frames_stable.len() >= 10 && frames_unstable.len() >= 10);
+    let flips_stable = static_corner_flip_count(&frames_stable, 256, 192);
+    let flips_unstable = static_corner_flip_count(&frames_unstable, 256, 192);
+    assert!(
+        flips_stable < flips_unstable,
+        "expected stability=0.5 ({flips_stable}) < stability=0.0 ({flips_unstable})"
+    );
+
+    let out_gif = temp.path("out.gif");
+    assert_success(&run(&[
+        path_str(&src_mp4),
+        "--width",
+        "64",
+        "--colors",
+        "16",
+        "--scale",
+        "2",
+        "-o",
+        path_str(&out_gif),
+    ]));
+    assert!(out_gif.is_file());
+    let gif_img = image::open(&out_gif).unwrap().to_rgb8();
+    assert_eq!(gif_img.width(), 128);
+    assert_eq!(gif_img.height(), 96);
 }

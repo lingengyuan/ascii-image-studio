@@ -37,6 +37,42 @@ impl ScaleMode {
             Self::Auto => ((960.0_f32 / grid_width.max(1) as f32).round() as u32).max(1),
         }
     }
+
+    pub fn resolve_for_video(self, grid_w: u32, grid_h: u32) -> u32 {
+        match self {
+            Self::Fixed(n) => n.get(),
+            Self::Auto => {
+                let max_dim = grid_w.max(grid_h).max(1) as f32;
+                let raw = (1280.0 / max_dim).round() as u32;
+                // Even scale aligns every logical pixel to 2x2 yuv420p chroma blocks.
+                ((raw.max(2) + 1) & !1).max(2)
+            }
+        }
+    }
+
+    pub fn resolve_for_gif(self, grid_width: u32) -> u32 {
+        match self {
+            Self::Fixed(n) => n.get(),
+            Self::Auto => ((640.0_f32 / grid_width.max(1) as f32).round() as u32).max(1),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct VideoConfig {
+    pub fps: Option<f64>,
+    pub stability: f32,
+    pub include_audio: bool,
+}
+
+impl Default for VideoConfig {
+    fn default() -> Self {
+        Self {
+            fps: None,
+            stability: 0.5,
+            include_audio: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -110,5 +146,13 @@ mod tests {
         assert_eq!(ScaleMode::Auto.resolve(144), 7);
         assert_eq!(ScaleMode::Auto.resolve(128), 8);
         assert_eq!(ScaleMode::Auto.resolve(2000), 1);
+    }
+
+    #[test]
+    fn video_and_gif_auto_scales_align_to_expected_targets() {
+        assert_eq!(ScaleMode::Auto.resolve_for_video(192, 108), 8);
+        assert_eq!(ScaleMode::Auto.resolve_for_video(192, 341), 4);
+        assert_eq!(ScaleMode::Auto.resolve_for_video(192, 144), 8);
+        assert_eq!(ScaleMode::Auto.resolve_for_gif(192), 3);
     }
 }

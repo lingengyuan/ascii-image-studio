@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail, ensure};
 use clap::{Parser, ValueEnum};
 
-use crate::config::{DitherMode, PaletteSpec, PixelConfig, ScaleMode, StylePreset};
+use crate::config::{DitherMode, PaletteSpec, PixelConfig, ScaleMode, StylePreset, VideoConfig};
 use crate::grid::BuiltinPalette;
+use crate::video;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum StyleArg {
@@ -45,13 +46,13 @@ impl From<DitherArg> for DitherMode {
 #[command(
     name = "ascii-image-studio",
     version,
-    about = "将照片转换为保留细节与真实色彩的像素风格图像"
+    about = "将照片或视频转换为保留细节与真实色彩的像素风格作品"
 )]
 pub struct Cli {
-    /// 输入图片路径
+    /// 输入图片或视频路径
     pub input: PathBuf,
 
-    /// 输出文件路径（支持 .png、.webp、.jpg、.bmp）；省略时输出到当前目录 <文件名>-pixel.png
+    /// 输出文件路径（图片支持 .png/.webp/.jpg/.bmp；视频支持 .mp4/.mov/.mkv/.webm/.gif）
     #[arg(short = 'o', long)]
     pub output: Option<PathBuf>,
 
@@ -86,10 +87,22 @@ pub struct Cli {
     /// 关闭对比度保护的孤立 1x1 像素清理
     #[arg(long)]
     pub no_cleanup: bool,
+
+    /// 视频输出帧率（1.0 到 240.0）；省略时沿用源帧率（GIF 默认上限 15 fps）
+    #[arg(long, value_parser = parse_fps)]
+    pub fps: Option<f64>,
+
+    /// 视频时序抗闪烁强度（0.0 关闭，1.0 最强，默认 0.5）
+    #[arg(long, default_value_t = 0.5, value_parser = parse_unit_f32)]
+    pub stability: f32,
+
+    /// 视频输出不保留音轨
+    #[arg(long)]
+    pub no_audio: bool,
 }
 
 impl Cli {
-    pub fn into_config(&self) -> Result<(PixelConfig, PathBuf)> {
+    pub fn into_configs(&self) -> Result<(PixelConfig, VideoConfig, PathBuf)> {
         let mut cfg = PixelConfig::from_preset(self.style.into());
         if let Some(w) = self.width {
             cfg.width = w;
@@ -117,11 +130,17 @@ impl Cli {
             cfg.orphan_cleanup = false;
         }
 
+        let video_cfg = VideoConfig {
+            fps: self.fps,
+            stability: self.stability,
+            include_audio: !self.no_audio,
+        };
+
         let output = match &self.output {
             Some(path) => path.clone(),
             None => default_output_path(&self.input)?,
         };
-        Ok((cfg, output))
+        Ok((cfg, video_cfg, output))
     }
 }
 
@@ -131,7 +150,18 @@ fn default_output_path(input: &Path) -> Result<PathBuf> {
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty());
     match stem {
-        Some(name) => Ok(PathBuf::from(format!("{name}-pixel.png"))),
+        Some(name) => {
+            if video::is_video_input(input) {
+                let is_gif = input
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("gif"));
+                let ext = if is_gif { "gif" } else { "mp4" };
+                Ok(PathBuf::from(format!("{name}-pixel.{ext}")))
+            } else {
+                Ok(PathBuf::from(format!("{name}-pixel.png")))
+            }
+        }
         None => bail!("无法从输入路径推导默认输出文件名，请通过 -o 指定输出路径"),
     }
 }
@@ -179,6 +209,16 @@ fn parse_unit_f32(value: &str) -> Result<f32, String> {
     Ok(parsed)
 }
 
+fn parse_fps(value: &str) -> Result<f64, String> {
+    let parsed = value
+        .parse::<f64>()
+        .map_err(|_| "帧率必须是浮点数".to_owned())?;
+    if !parsed.is_finite() || !(1.0..=240.0).contains(&parsed) {
+        return Err("帧率必须在 1.0 到 240.0 之间".to_owned());
+    }
+    Ok(parsed)
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
@@ -192,13 +232,19 @@ mod tests {
     fn defaults_match_v1_realistic_preset() {
         let cli = Cli::try_parse_from(["tool", "photo.jpg"]).unwrap();
         assert_eq!(cli.style, StyleArg::Realistic);
-        let (cfg, out) = cli.into_config().unwrap();
+        let (cfg, vcfg, out) = cli.into_configs().unwrap();
         assert_eq!(cfg.width.get(), 192);
         assert_eq!(cfg.palette, PaletteSpec::Adaptive(48));
         assert_eq!(cfg.dither, DitherMode::Bayer4);
         assert_eq!(cfg.scale, ScaleMode::Auto);
         assert!(cfg.orphan_cleanup);
+        assert_eq!(vcfg.stability, 0.5);
+        assert!(vcfg.include_audio);
         assert_eq!(out, PathBuf::from("photo-pixel.png"));
+
+        let vcli = Cli::try_parse_from(["tool", "clip.mp4"]).unwrap();
+        let (_, _, vout) = vcli.into_configs().unwrap();
+        assert_eq!(vout, PathBuf::from("clip-pixel.mp4"));
     }
 
     #[test]

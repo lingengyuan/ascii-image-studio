@@ -1,6 +1,6 @@
 use rayon::prelude::*;
 
-use crate::color::LUMA_WEIGHT;
+use crate::color::{LUMA_WEIGHT, Oklab};
 use crate::config::DitherMode;
 use crate::grid::{OklabGrid, Palette};
 
@@ -69,11 +69,59 @@ fn threshold_value(mode: DitherMode, x: usize, y: usize) -> f32 {
     }
 }
 
+pub fn temporal_smooth_working(current: &OklabGrid, prev: &OklabGrid, stability: f32) -> OklabGrid {
+    if stability <= 0.0
+        || current.width != prev.width
+        || current.height != prev.height
+        || current.pixels.len() != prev.pixels.len()
+    {
+        return current.clone();
+    }
+    let motion_gate = 0.045 * stability;
+    let max_alpha = 0.35 * stability;
+    let pixels = current
+        .pixels
+        .par_iter()
+        .zip(&prev.pixels)
+        .map(|(&cur, &prv)| {
+            let delta = cur.weighted_distance_sq(prv, LUMA_WEIGHT).sqrt();
+            if delta >= motion_gate {
+                cur
+            } else {
+                let t = 1.0 - (delta / motion_gate);
+                let alpha = max_alpha * t * t;
+                let inv = 1.0 - alpha;
+                Oklab {
+                    l: cur.l * inv + prv.l * alpha,
+                    a: cur.a * inv + prv.a * alpha,
+                    b: cur.b * inv + prv.b * alpha,
+                }
+            }
+        })
+        .collect();
+    OklabGrid {
+        width: current.width,
+        height: current.height,
+        pixels,
+    }
+}
+
 pub fn quantize(
     grid: &OklabGrid,
     palette: &Palette,
     dither: DitherMode,
     strength: f32,
+) -> Vec<u16> {
+    quantize_temporal(grid, palette, dither, strength, None, 0.0)
+}
+
+pub fn quantize_temporal(
+    grid: &OklabGrid,
+    palette: &Palette,
+    dither: DitherMode,
+    strength: f32,
+    prev_indices: Option<&[u16]>,
+    hysteresis: f32,
 ) -> Vec<u16> {
     let w = grid.width as usize;
     let h = grid.height as usize;
@@ -83,10 +131,12 @@ pub fn quantize(
         .map(|c| c.weighted(LUMA_WEIGHT))
         .collect();
     let use_dither = dither != DitherMode::None && strength > 0.0 && pal_w.len() >= 2;
+    let prev_slice = prev_indices.filter(|p| p.len() == w * h && hysteresis > 0.0);
 
     let mut out = vec![0_u16; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(y, out_row)| {
         let src_row = &grid.pixels[y * w..(y + 1) * w];
+        let prev_row = prev_slice.map(|p| &p[y * w..(y + 1) * w]);
         for (x, (px, dst)) in src_row.iter().zip(out_row.iter_mut()).enumerate() {
             let p = px.weighted(LUMA_WEIGHT);
             let mut idx1 = 0_u16;
@@ -110,33 +160,59 @@ pub fn quantize(
                 }
             }
 
-            if !use_dither {
-                *dst = idx1;
-                continue;
-            }
-
-            let c1 = pal_w[usize::from(idx1)];
-            let c2 = pal_w[usize::from(idx2)];
-            let v = [c2[0] - c1[0], c2[1] - c1[1], c2[2] - c1[2]];
-            let v_dot = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-            let dist12 = v_dot.sqrt();
-            if dist12 > MAX_DITHER_PALETTE_GAP {
-                *dst = idx1;
-                continue;
-            }
-
-            let proj = ((p[0] - c1[0]) * v[0] + (p[1] - c1[1]) * v[1] + (p[2] - c1[2]) * v[2])
-                / (v_dot + 1.0e-8);
-            let t = proj.clamp(0.0, 0.5);
-            let p_swap = ((t - 0.5 * (1.0 - strength)) / strength).clamp(0.0, 0.5);
-            *dst = if threshold_value(dither, x, y) < p_swap {
-                idx2
-            } else {
+            let cand_idx = if !use_dither {
                 idx1
+            } else {
+                let c1 = pal_w[usize::from(idx1)];
+                let c2 = pal_w[usize::from(idx2)];
+                let v = [c2[0] - c1[0], c2[1] - c1[1], c2[2] - c1[2]];
+                let v_dot = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                let dist12 = v_dot.sqrt();
+                if dist12 > MAX_DITHER_PALETTE_GAP {
+                    idx1
+                } else {
+                    let proj =
+                        ((p[0] - c1[0]) * v[0] + (p[1] - c1[1]) * v[1] + (p[2] - c1[2]) * v[2])
+                            / (v_dot + 1.0e-8);
+                    let t = proj.clamp(0.0, 0.5);
+                    let p_swap = ((t - 0.5 * (1.0 - strength)) / strength).clamp(0.0, 0.5);
+                    if threshold_value(dither, x, y) < p_swap {
+                        idx2
+                    } else {
+                        idx1
+                    }
+                }
+            };
+
+            *dst = if let Some(prow) = prev_row {
+                let prev_idx = prow[x];
+                if prev_idx != cand_idx && usize::from(prev_idx) < pal_w.len() {
+                    let c_cand = pal_w[usize::from(cand_idx)];
+                    let c_prev = pal_w[usize::from(prev_idx)];
+                    let d_cand = dist_sq_3(p, c_cand).sqrt();
+                    let d_prev = dist_sq_3(p, c_prev).sqrt();
+                    if d_prev <= d_cand + hysteresis {
+                        prev_idx
+                    } else {
+                        cand_idx
+                    }
+                } else {
+                    cand_idx
+                }
+            } else {
+                cand_idx
             };
         }
     });
     out
+}
+
+#[inline]
+fn dist_sq_3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let d0 = a[0] - b[0];
+    let d1 = a[1] - b[1];
+    let d2 = a[2] - b[2];
+    d0 * d0 + d1 * d1 + d2 * d2
 }
 
 /// Removes low-contrast 1x1 speckles while preserving high-contrast catchlights and outlines.
@@ -211,7 +287,8 @@ mod tests {
     use crate::config::DitherMode;
     use crate::grid::{OklabGrid, Palette};
 
-    use super::{orphan_cleanup, quantize};
+    use super::{orphan_cleanup, quantize, quantize_temporal, temporal_smooth_working};
+    use crate::color::Oklab;
 
     #[test]
     fn exact_palette_match_produces_zero_dither_speckles() {
@@ -247,5 +324,59 @@ mod tests {
         assert_eq!(cleaned[6], 0);
         assert_eq!(cleaned[3 * 5 + 3], 2);
         let _ = srgb_to_oklab(bg);
+    }
+
+    #[test]
+    fn temporal_smooth_damps_tiny_noise_and_preserves_large_motion() {
+        let base = Oklab {
+            l: 0.5,
+            a: 0.0,
+            b: 0.0,
+        };
+        let noisy = Oklab {
+            l: 0.505,
+            a: 0.0,
+            b: 0.0,
+        };
+        let jumped = Oklab {
+            l: 0.85,
+            a: 0.0,
+            b: 0.0,
+        };
+        let prev = OklabGrid {
+            width: 2,
+            height: 1,
+            pixels: vec![base, base],
+        };
+        let cur = OklabGrid {
+            width: 2,
+            height: 1,
+            pixels: vec![noisy, jumped],
+        };
+        let out = temporal_smooth_working(&cur, &prev, 0.5);
+        assert!(out.pixels[0].l < noisy.l && out.pixels[0].l > base.l);
+        assert_eq!(out.pixels[1].l, jumped.l);
+    }
+
+    #[test]
+    fn quantize_temporal_holds_previous_index_within_hysteresis_and_switches_outside() {
+        let c0 = [100, 100, 100];
+        let c1 = [130, 130, 130];
+        let pal = Palette::from_rgb(vec![c0, c1]).unwrap();
+        let mid_slightly_c1 = Oklab {
+            l: 0.5 * (pal.colors_lab[0].l + pal.colors_lab[1].l) + 0.002,
+            a: 0.0,
+            b: 0.0,
+        };
+        let clearly_c1 = pal.colors_lab[1];
+        let grid = OklabGrid {
+            width: 2,
+            height: 1,
+            pixels: vec![mid_slightly_c1, clearly_c1],
+        };
+        let prev = vec![0_u16, 0_u16];
+        let res = quantize_temporal(&grid, &pal, DitherMode::None, 0.0, Some(&prev), 0.02);
+        assert_eq!(res[0], 0);
+        assert_eq!(res[1], 1);
     }
 }

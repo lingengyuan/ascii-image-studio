@@ -6,3 +6,4 @@ pub mod palette;
 pub mod pipeline;
 pub mod preprocess;
 pub mod quantize;
+pub mod video;
