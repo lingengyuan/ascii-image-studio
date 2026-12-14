@@ -374,3 +374,67 @@ fn video_and_gif_conversion_preserves_audio_and_reduces_flicker() {
     assert_eq!(gif_img.width(), 128);
     assert_eq!(gif_img.height(), 96);
 }
+
+fn http_get(addr: &str, path: &str) -> (String, Vec<u8>) {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let mut stream = TcpStream::connect(addr).unwrap();
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).unwrap();
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).unwrap();
+    let split = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("HTTP header separator");
+    let headers = String::from_utf8_lossy(&raw[..split]).into_owned();
+    let body = raw[split + 4..].to_vec();
+    (headers, body)
+}
+
+#[test]
+fn web_studio_serves_ui_state_and_live_preview() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    let temp = TempDir::new("web-ui");
+    let input = temp.path("sample.png");
+    write_test_photo(&input, 160, 120);
+
+    let mut child = Command::new(bin())
+        .args(["--ui", "--no-open", "--port", "0", path_str(&input)])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+    let stdout = child.stdout.take().unwrap();
+    let mut reader = BufReader::new(stdout);
+    let mut first_line = String::new();
+    reader.read_line(&mut first_line).unwrap();
+    let addr = first_line
+        .trim()
+        .strip_prefix("Pixel Studio running at http://")
+        .expect("expected startup URL")
+        .to_owned();
+
+    let (h_root, b_root) = http_get(&addr, "/");
+    assert!(h_root.starts_with("HTTP/1.1 200 OK"), "headers={h_root}");
+    let html = String::from_utf8_lossy(&b_root);
+    assert!(html.contains("Pixel Studio"));
+
+    let (h_state, b_state) = http_get(&addr, "/api/state");
+    assert!(h_state.starts_with("HTTP/1.1 200 OK"));
+    let state_json = String::from_utf8_lossy(&b_state);
+    assert!(state_json.contains("sample.png"), "state={state_json}");
+
+    let (h_prev, b_prev) = http_get(&addr, "/api/preview?style=abstract");
+    assert!(h_prev.starts_with("HTTP/1.1 200 OK"), "headers={h_prev}");
+    assert!(h_prev.contains("X-Palette-Hex:"), "headers={h_prev}");
+    assert!(h_prev.contains("X-Pixel-Colors:"), "headers={h_prev}");
+    assert!(b_prev.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let _ = child.kill();
+    let _ = child.wait();
+}

@@ -7,6 +7,7 @@ use clap::{Parser, ValueEnum};
 use crate::config::{DitherMode, PaletteSpec, PixelConfig, ScaleMode, StylePreset, VideoConfig};
 use crate::grid::BuiltinPalette;
 use crate::video;
+use crate::web::UiOptions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum StyleArg {
@@ -44,6 +45,17 @@ impl From<DitherArg> for DitherMode {
     }
 }
 
+#[derive(Clone, Debug)]
+pub enum AppMode {
+    Process {
+        input: PathBuf,
+        pixel: PixelConfig,
+        video: VideoConfig,
+        output: PathBuf,
+    },
+    Ui(UiOptions),
+}
+
 #[derive(Debug, Parser)]
 #[command(
     name = "ascii-image-studio",
@@ -51,8 +63,20 @@ impl From<DitherArg> for DitherMode {
     about = "将照片或视频转换为保留细节与真实色彩的像素风格作品"
 )]
 pub struct Cli {
-    /// 输入图片或视频路径
-    pub input: PathBuf,
+    /// 输入图片或视频路径（使用 --ui 时可省略）
+    pub input: Option<PathBuf>,
+
+    /// 启动本地网页实时调参预览界面
+    #[arg(long)]
+    pub ui: bool,
+
+    /// 本地网页服务端口（0 为随机空闲端口）
+    #[arg(long, default_value_t = 7860)]
+    pub port: u16,
+
+    /// 启动网页界面时不自动打开浏览器
+    #[arg(long)]
+    pub no_open: bool,
 
     /// 输出文件路径（图片支持 .png/.webp/.jpg/.bmp；视频支持 .mp4/.mov/.mkv/.webm/.gif）
     #[arg(short = 'o', long)]
@@ -104,7 +128,36 @@ pub struct Cli {
 }
 
 impl Cli {
+    pub fn into_mode(&self) -> Result<AppMode> {
+        if self.ui {
+            return Ok(AppMode::Ui(UiOptions {
+                initial_input: self.input.clone(),
+                port: self.port,
+                open_browser: !self.no_open,
+            }));
+        }
+        let input = self
+            .input
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("请提供输入图片或视频路径，或使用 --ui 启动网页预览"))?;
+        let (pixel, video, output) = self.build_configs(&input)?;
+        Ok(AppMode::Process {
+            input,
+            pixel,
+            video,
+            output,
+        })
+    }
+
     pub fn into_configs(&self) -> Result<(PixelConfig, VideoConfig, PathBuf)> {
+        let input = self
+            .input
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("请提供输入图片或视频路径"))?;
+        self.build_configs(&input)
+    }
+
+    fn build_configs(&self, input: &Path) -> Result<(PixelConfig, VideoConfig, PathBuf)> {
         let mut cfg = PixelConfig::from_preset(self.style.into());
         if let Some(w) = self.width {
             cfg.width = w;
@@ -140,7 +193,7 @@ impl Cli {
 
         let output = match &self.output {
             Some(path) => path.clone(),
-            None => default_output_path(&self.input)?,
+            None => default_output_path(input)?,
         };
         Ok((cfg, video_cfg, output))
     }
@@ -247,6 +300,9 @@ mod tests {
         let vcli = Cli::try_parse_from(["tool", "clip.mp4"]).unwrap();
         let (_, _, vout) = vcli.into_configs().unwrap();
         assert_eq!(vout, PathBuf::from("clip-pixel.mp4"));
+
+        let uicli = Cli::try_parse_from(["tool", "--ui", "--no-open", "--port", "0"]).unwrap();
+        assert!(matches!(uicli.into_mode().unwrap(), super::AppMode::Ui(_)));
     }
 
     #[test]

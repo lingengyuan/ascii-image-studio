@@ -1,0 +1,1308 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Pixel Studio — 像素风格转换工作台</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-canvas: #111317;
+      --bg-surface: #181b21;
+      --bg-elevated: #20242c;
+      --bg-hover: #282d37;
+      --border: #2a2f3a;
+      --border-strong: #3a4150;
+      --text-primary: #edf0f5;
+      --text-secondary: #9aa3b2;
+      --text-muted: #727b8c;
+      --accent: #e58a4b;
+      --accent-hover: #ee9b61;
+      --accent-text: #14100c;
+      --danger-bg: #3b1d22;
+      --danger-border: #7f343f;
+      --danger-text: #f7b8c0;
+      --scrollbar-track: #14171c;
+      --scrollbar-thumb: #4b5466;
+      --radius: 6px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+      accent-color: var(--accent);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    ::selection {
+      background: #e58a4b44;
+      color: var(--text-primary);
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select {
+      font: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-rows: 48px 1fr;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* Top bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 0 16px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-left, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+    }
+
+    .file-meta {
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding-left: 10px;
+      border-left: 1px solid var(--border);
+    }
+
+    .seg-group {
+      display: inline-flex;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      background: transparent;
+      border: 0;
+      border-radius: 4px;
+      padding: 4px 9px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--text-primary);
+      background: var(--bg-hover);
+    }
+
+    .seg-btn[aria-pressed="true"] {
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn[aria-pressed="true"] {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* Main workspace */
+    .workspace {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      min-height: 0;
+    }
+
+    .stage-col {
+      display: grid;
+      grid-template-rows: 1fr auto;
+      min-width: 0;
+      min-height: 0;
+      background: var(--bg-canvas);
+    }
+
+    .viewport {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      padding: 20px;
+      min-height: 0;
+    }
+
+    .viewport.drag-over::after {
+      content: "松开鼠标加载文件";
+      position: fixed;
+      inset: 56px 336px 16px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #111317e6;
+      border: 2px dashed var(--accent);
+      border-radius: 10px;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--accent);
+      z-index: 30;
+      pointer-events: none;
+    }
+
+    .dropzone {
+      width: min(520px, 100%);
+      padding: 40px 28px;
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 10px;
+      background: var(--bg-surface);
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 150ms ease, background-color 150ms ease;
+    }
+
+    .dropzone:hover {
+      border-color: var(--accent);
+      background: var(--bg-elevated);
+    }
+
+    .dropzone-icon {
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+
+    .dropzone-title {
+      font-size: 15px;
+      font-weight: 600;
+      margin: 0 0 6px;
+    }
+
+    .dropzone-sub {
+      margin: 0 0 18px;
+      color: var(--text-secondary);
+      font-size: 12px;
+    }
+
+    .canvas-frame {
+      position: relative;
+      display: inline-block;
+      line-height: 0;
+      background: #090b0e;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      user-select: none;
+    }
+
+    .canvas-frame img {
+      display: block;
+      image-rendering: pixelated;
+      max-width: none;
+    }
+
+    .canvas-frame.fit-mode img {
+      max-width: calc(100vw - 380px);
+      max-height: calc(100vh - 170px);
+      width: auto;
+      height: auto;
+    }
+
+    .orig-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .orig-overlay img {
+      width: 100%;
+      height: 100%;
+      object-fit: fill;
+      image-rendering: auto;
+    }
+
+    .split-divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--accent);
+      pointer-events: none;
+      transform: translateX(-1px);
+    }
+
+    .split-knob {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--accent-text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+    }
+
+    .video-banner {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      padding: 5px 10px;
+      border-radius: 4px;
+      background: #181b21e0;
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+      font-size: 12px;
+      z-index: 10;
+    }
+
+    .video-result-wrap {
+      margin-top: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .video-result-wrap video {
+      max-width: min(560px, 100%);
+      max-height: 360px;
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      background: #000;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* Bottom palette bar */
+    .palette-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 16px;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border);
+      min-height: 46px;
+    }
+
+    .swatch-list {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+      min-width: 0;
+    }
+
+    .swatch {
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border-radius: 3px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      cursor: pointer;
+      transition: transform 100ms ease;
+    }
+
+    .swatch:hover {
+      transform: scale(1.18);
+      border-color: #fff;
+    }
+
+    .palette-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .copy-toast {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent);
+    }
+
+    /* Right control rail */
+    .rail {
+      background: var(--bg-surface);
+      border-left: 1px solid var(--border);
+      overflow-y: auto;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .section {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .section:last-child {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      letter-spacing: 0.02em;
+    }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .radio-tile {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 8px 10px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border);
+      background: var(--bg-canvas);
+      cursor: pointer;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+
+    .radio-tile input {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .radio-tile:hover {
+      background: var(--bg-elevated);
+    }
+
+    .radio-tile:has(:checked) {
+      border-color: var(--accent);
+      background: #e58a4b18;
+    }
+
+    .radio-tile:has(:focus-visible) {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    .radio-name {
+      font-weight: 600;
+      font-size: 12px;
+    }
+
+    .radio-desc {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+    }
+
+    .field-val {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    select {
+      width: 100%;
+      height: 32px;
+      padding: 0 8px;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 12px;
+    }
+
+    .inline-radios {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+
+    .inline-radios .radio-tile {
+      align-items: center;
+      padding: 6px 4px;
+      text-align: center;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 0;
+      cursor: pointer;
+    }
+
+    .check-row input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      cursor: pointer;
+    }
+
+    /* Accessible styled range slider per Modern Web Guidance */
+    input[type="range"] {
+      --slider-track-size: 6px;
+      --slider-thumb-size: 16px;
+      --slider-track-radius: 999px;
+      --slider-thumb-radius: 50%;
+      --slider-track-color: #2c323e;
+      --slider-fill-color: var(--accent);
+      --slider-thumb-color: #f4f6fa;
+      --slider-direction: to right;
+      --attr-min: 0;
+      --attr-max: 100;
+      --control-value: 50;
+      --slider-progress: calc(
+        progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+      );
+
+      appearance: none;
+      inline-size: 100%;
+      block-size: 28px;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    @supports not (opacity: progress(1, 0, 100)) {
+      input[type="range"] {
+        --slider-progress: calc(
+          (var(--control-value) - var(--attr-min)) /
+          (var(--attr-max) - var(--attr-min)) * 100%
+        );
+      }
+    }
+
+    input[type="range"]:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    input[type="range"]::-webkit-slider-runnable-track {
+      block-size: var(--slider-track-size);
+      border: 0;
+      border-radius: var(--slider-track-radius);
+      background: linear-gradient(
+        var(--slider-direction),
+        var(--slider-fill-color) var(--slider-progress),
+        var(--slider-track-color) var(--slider-progress)
+      );
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      inline-size: var(--slider-thumb-size);
+      block-size: var(--slider-thumb-size);
+      margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+      border: 2px solid var(--bg-surface);
+      border-radius: var(--slider-thumb-radius);
+      background: var(--slider-thumb-color);
+    }
+
+    input[type="range"]::-moz-range-track {
+      block-size: var(--slider-track-size);
+      border: 0;
+      border-radius: var(--slider-track-radius);
+      background: var(--slider-track-color);
+    }
+
+    input[type="range"]::-moz-range-progress {
+      block-size: var(--slider-track-size);
+      border-radius: var(--slider-track-radius);
+      background: var(--slider-fill-color);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      inline-size: var(--slider-thumb-size);
+      block-size: var(--slider-thumb-size);
+      border: 2px solid var(--bg-surface);
+      border-radius: var(--slider-thumb-radius);
+      background: var(--slider-thumb-color);
+    }
+
+    .export-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .metrics-foot {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+      text-align: center;
+      padding: 6px 8px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+    }
+
+    .error-box {
+      padding: 8px 10px;
+      border-radius: var(--radius);
+      border: 1px solid var(--danger-border);
+      background: var(--danger-bg);
+      color: var(--danger-text);
+      font-size: 12px;
+    }
+
+    @media (max-width: 900px) {
+      .workspace {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr auto;
+      }
+      .rail {
+        border-left: 0;
+        border-top: 1px solid var(--border);
+        max-height: 48vh;
+      }
+      .canvas-frame.fit-mode img {
+        max-width: calc(100vw - 48px);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="6" height="6" fill="#e58a4b"/>
+            <rect x="10" y="2" width="6" height="6" fill="#edf0f5"/>
+            <rect x="2" y="10" width="6" height="6" fill="#9aa3b2"/>
+            <rect x="10" y="10" width="6" height="6" fill="#e58a4b" fill-opacity="0.55"/>
+          </svg>
+          Pixel Studio
+        </span>
+        <span id="fileMeta" class="file-meta">未加载文件</span>
+      </div>
+      <div class="topbar-right">
+        <div class="seg-group" role="group" aria-label="视图缩放">
+          <button class="seg-btn" type="button" data-zoom="fit" aria-pressed="true">适配</button>
+          <button class="seg-btn" type="button" data-zoom="1" aria-pressed="false">100%</button>
+          <button class="seg-btn" type="button" data-zoom="2" aria-pressed="false">200%</button>
+          <button class="seg-btn" type="button" data-zoom="4" aria-pressed="false">400%</button>
+        </div>
+        <button id="splitBtn" class="btn" type="button" aria-pressed="false" disabled>原图对比</button>
+        <button id="uploadBtn" class="btn" type="button">打开文件</button>
+        <input id="fileInput" type="file" accept="image/*,video/*,.gif" class="hidden">
+      </div>
+    </header>
+
+    <div class="workspace">
+      <section class="stage-col">
+        <div id="viewport" class="viewport">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="选择或拖拽照片与视频">
+            <div class="dropzone-icon">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2"/>
+                <circle cx="8.5" cy="8.5" r="1.5"/>
+                <path d="M21 15l-5-5L5 21"/>
+              </svg>
+            </div>
+            <p class="dropzone-title">拖拽照片或视频到这里，或点击选择文件</p>
+            <p class="dropzone-sub">支持 JPG、PNG、WEBP、MP4、MOV、MKV、WEBM 与 GIF</p>
+            <span class="btn btn-primary">选择本地文件</span>
+          </div>
+
+          <div id="previewContainer" class="hidden">
+            <div id="videoBanner" class="video-banner hidden">视频首帧实时预览；右侧点击导出完整像素视频或 GIF</div>
+            <div id="canvasFrame" class="canvas-frame fit-mode">
+              <img id="pixelImg" alt="像素风格预览">
+              <div id="origOverlay" class="orig-overlay hidden">
+                <img id="origImg" alt="原图对照">
+              </div>
+              <div id="splitDivider" class="split-divider hidden">
+                <span class="split-knob">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/>
+                  </svg>
+                </span>
+              </div>
+            </div>
+            <div id="videoResultWrap" class="video-result-wrap hidden">
+              <video id="videoResultPlayer" controls playsinline></video>
+            </div>
+          </div>
+        </div>
+
+        <footer class="palette-bar">
+          <div id="swatchList" class="swatch-list" aria-label="当前色板"></div>
+          <div class="palette-actions">
+            <span id="copyToast" class="copy-toast hidden">已复制</span>
+            <button id="exportHexBtn" class="btn" type="button" disabled>导出 .hex</button>
+          </div>
+        </footer>
+      </section>
+
+      <aside class="rail" aria-label="参数控制">
+        <div class="section">
+          <h2 class="section-title">风格预设</h2>
+          <div class="preset-grid">
+            <label class="radio-tile">
+              <input type="radio" name="style" value="realistic" checked>
+              <span class="radio-name">写实 V1</span>
+              <span class="radio-desc">192px · 48 色</span>
+            </label>
+            <label class="radio-tile">
+              <input type="radio" name="style" value="balanced">
+              <span class="radio-name">均衡 V2</span>
+              <span class="radio-desc">144px · 32 色</span>
+            </label>
+            <label class="radio-tile">
+              <input type="radio" name="style" value="abstract">
+              <span class="radio-name">超像素 V3</span>
+              <span class="radio-desc">96px · SLIC</span>
+            </label>
+            <label class="radio-tile">
+              <input type="radio" name="style" value="retro">
+              <span class="radio-name">复古 V4</span>
+              <span class="radio-desc">128px · ENDESGA</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="section">
+          <h2 class="section-title">网格与色板</h2>
+          <div class="field">
+            <div class="field-head">
+              <label for="widthSlider">逻辑宽度</label>
+              <span id="widthVal" class="field-val">192 px</span>
+            </div>
+            <input id="widthSlider" type="range" min="48" max="320" step="4" value="192">
+          </div>
+
+          <div class="field">
+            <div class="field-head">
+              <label for="paletteSelect">色板来源</label>
+            </div>
+            <select id="paletteSelect">
+              <option value="adaptive">自适应 Oklab</option>
+              <option value="endesga32">ENDESGA-32（32 色）</option>
+              <option value="pico8">PICO-8（16 色）</option>
+              <option value="gameboy">GameBoy（4 色）</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <div class="field-head">
+              <label for="colorsSlider">色板颜色数</label>
+              <span id="colorsVal" class="field-val">48 色</span>
+            </div>
+            <input id="colorsSlider" type="range" min="4" max="128" step="2" value="48">
+          </div>
+        </div>
+
+        <div class="section">
+          <h2 class="section-title">抖动与清理</h2>
+          <div class="inline-radios">
+            <label class="radio-tile">
+              <input type="radio" name="dither" value="bayer" checked>
+              <span class="radio-name">Bayer</span>
+            </label>
+            <label class="radio-tile">
+              <input type="radio" name="dither" value="blue-noise">
+              <span class="radio-name">蓝噪声</span>
+            </label>
+            <label class="radio-tile">
+              <input type="radio" name="dither" value="none">
+              <span class="radio-name">无抖动</span>
+            </label>
+          </div>
+
+          <div class="field">
+            <div class="field-head">
+              <label for="strengthSlider">抖动强度</label>
+              <span id="strengthVal" class="field-val">0.45</span>
+            </div>
+            <input id="strengthSlider" type="range" min="0" max="1" step="0.05" value="0.45">
+          </div>
+
+          <label class="check-row">
+            <span>孤立 1×1 像素清理</span>
+            <input id="cleanupCheck" type="checkbox" checked>
+          </label>
+        </div>
+
+        <div id="videoSection" class="section hidden">
+          <h2 class="section-title">视频时序参数</h2>
+          <div class="field">
+            <div class="field-head">
+              <label for="stabilitySlider">抗闪烁强度</label>
+              <span id="stabilityVal" class="field-val">0.50</span>
+            </div>
+            <input id="stabilitySlider" type="range" min="0" max="1" step="0.05" value="0.50">
+          </div>
+
+          <div class="field">
+            <div class="field-head">
+              <label for="fpsSelect">输出帧率</label>
+            </div>
+            <select id="fpsSelect">
+              <option value="source">保持原帧率（GIF 上限 15）</option>
+              <option value="24">24 fps</option>
+              <option value="15">15 fps</option>
+              <option value="12">12 fps</option>
+            </select>
+          </div>
+
+          <label class="check-row">
+            <span>保留原视频音轨</span>
+            <input id="audioCheck" type="checkbox" checked>
+          </label>
+        </div>
+
+        <div class="section">
+          <h2 class="section-title">导出</h2>
+          <div class="field">
+            <div class="field-head">
+              <label for="scaleSelect">放大倍数</label>
+            </div>
+            <select id="scaleSelect">
+              <option value="auto">自动匹配</option>
+              <option value="1">1×（原始逻辑像素）</option>
+              <option value="2">2×</option>
+              <option value="4">4×</option>
+              <option value="6">6×</option>
+              <option value="8">8×</option>
+            </select>
+          </div>
+
+          <div id="photoExportBtns" class="export-row">
+            <button id="exportPngBtn" class="btn btn-primary" type="button" disabled>导出 PNG</button>
+            <button id="exportWebpBtn" class="btn" type="button" disabled>导出 WebP</button>
+          </div>
+
+          <div id="videoExportBtns" class="export-row hidden">
+            <button id="exportMp4Btn" class="btn btn-primary" type="button" disabled>导出 MP4</button>
+            <button id="exportGifBtn" class="btn" type="button" disabled>导出 GIF</button>
+          </div>
+
+          <div id="metricsFoot" class="metrics-foot">等待加载媒体</div>
+          <div id="errorBox" class="error-box hidden" role="alert"></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const PRESETS = {
+      realistic: { width: 192, palette: "adaptive", colors: 48, dither: "bayer", strength: 0.45, cleanup: true },
+      balanced:  { width: 144, palette: "adaptive", colors: 32, dither: "blue-noise", strength: 0.50, cleanup: true },
+      abstract:  { width: 96,  palette: "adaptive", colors: 24, dither: "none", strength: 0.00, cleanup: true },
+      retro:     { width: 128, palette: "endesga32", colors: 32, dither: "bayer", strength: 0.60, cleanup: true }
+    };
+
+    const state = {
+      session: null,
+      zoom: "fit",
+      splitEnabled: false,
+      splitPct: 50,
+      paletteHex: [],
+      abortCtrl: null,
+      debounceTimer: null,
+      pixelNaturalW: 0,
+      pixelNaturalH: 0,
+      gridW: 0,
+      gridH: 0
+    };
+
+    const $ = (id) => document.getElementById(id);
+    const widthSlider = $("widthSlider");
+    const colorsSlider = $("colorsSlider");
+    const strengthSlider = $("strengthSlider");
+    const stabilitySlider = $("stabilitySlider");
+    const paletteSelect = $("paletteSelect");
+    const cleanupCheck = $("cleanupCheck");
+    const fpsSelect = $("fpsSelect");
+    const audioCheck = $("audioCheck");
+    const scaleSelect = $("scaleSelect");
+
+    function syncSliderVisual(el) {
+      el.style.setProperty("--attr-min", el.min || 0);
+      el.style.setProperty("--attr-max", el.max || 100);
+      el.style.setProperty("--control-value", el.value);
+    }
+
+    function syncReadouts() {
+      $("widthVal").textContent = `${widthSlider.value} px`;
+      $("colorsVal").textContent = `${colorsSlider.value} 色`;
+      $("strengthVal").textContent = Number(strengthSlider.value).toFixed(2);
+      $("stabilityVal").textContent = Number(stabilitySlider.value).toFixed(2);
+      colorsSlider.disabled = paletteSelect.value !== "adaptive";
+      const ditherVal = document.querySelector('input[name="dither"]:checked').value;
+      strengthSlider.disabled = ditherVal === "none";
+      [widthSlider, colorsSlider, strengthSlider, stabilitySlider].forEach(syncSliderVisual);
+    }
+
+    function currentStyle() {
+      return document.querySelector('input[name="style"]:checked').value;
+    }
+
+    function currentDither() {
+      return document.querySelector('input[name="dither"]:checked').value;
+    }
+
+    function buildQueryParams(extra = {}) {
+      const p = new URLSearchParams();
+      if (state.session) p.set("id", state.session.id);
+      p.set("style", currentStyle());
+      p.set("width", widthSlider.value);
+      if (paletteSelect.value === "adaptive") {
+        p.set("colors", colorsSlider.value);
+      } else {
+        p.set("palette", paletteSelect.value);
+      }
+      p.set("dither", currentDither());
+      p.set("strength", strengthSlider.value);
+      p.set("cleanup", cleanupCheck.checked ? "1" : "0");
+      if (scaleSelect.value !== "auto") p.set("scale", scaleSelect.value);
+      if (state.session && state.session.is_video) {
+        p.set("stability", stabilitySlider.value);
+        if (fpsSelect.value !== "source") p.set("fps", fpsSelect.value);
+        p.set("audio", audioCheck.checked ? "1" : "0");
+      }
+      for (const [k, v] of Object.entries(extra)) p.set(k, v);
+      return p;
+    }
+
+    function showError(msg) {
+      const box = $("errorBox");
+      if (!msg) {
+        box.classList.add("hidden");
+        box.textContent = "";
+      } else {
+        box.textContent = msg;
+        box.classList.remove("hidden");
+      }
+    }
+
+    function applyZoom() {
+      const frame = $("canvasFrame");
+      const img = $("pixelImg");
+      if (state.zoom === "fit") {
+        frame.classList.add("fit-mode");
+        img.style.width = "";
+        img.style.height = "";
+      } else {
+        frame.classList.remove("fit-mode");
+        const factor = Number(state.zoom);
+        if (state.gridW > 0 && state.gridH > 0) {
+          img.style.width = `${state.gridW * factor}px`;
+          img.style.height = `${state.gridH * factor}px`;
+        }
+      }
+    }
+
+    function applySplit() {
+      const overlay = $("origOverlay");
+      const divider = $("splitDivider");
+      $("splitBtn").setAttribute("aria-pressed", String(state.splitEnabled));
+      if (!state.splitEnabled || !state.session) {
+        overlay.classList.add("hidden");
+        divider.classList.add("hidden");
+        return;
+      }
+      overlay.classList.remove("hidden");
+      divider.classList.remove("hidden");
+      overlay.style.clipPath = `inset(0 ${100 - state.splitPct}% 0 0)`;
+      divider.style.left = `${state.splitPct}%`;
+    }
+
+    function renderPaletteBar(hexList) {
+      state.paletteHex = hexList;
+      const list = $("swatchList");
+      list.innerHTML = "";
+      for (const hex of hexList) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "swatch";
+        btn.style.background = hex;
+        btn.title = `${hex} (点击复制)`;
+        btn.setAttribute("aria-label", `复制颜色 ${hex}`);
+        btn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(hex);
+            const toast = $("copyToast");
+            toast.textContent = `已复制 ${hex}`;
+            toast.classList.remove("hidden");
+            clearTimeout(toast._t);
+            toast._t = setTimeout(() => toast.classList.add("hidden"), 1400);
+          } catch {}
+        });
+        list.appendChild(btn);
+      }
+      $("exportHexBtn").disabled = hexList.length === 0;
+    }
+
+    async function refreshPreview() {
+      if (!state.session) return;
+      if (state.abortCtrl) state.abortCtrl.abort();
+      state.abortCtrl = new AbortController();
+      showError("");
+
+      try {
+        const q = buildQueryParams();
+        const resp = await fetch(`/api/preview?${q.toString()}`, { signal: state.abortCtrl.signal });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ error: `预览失败 (${resp.status})` }));
+          showError(err.error || "预览失败");
+          return;
+        }
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const img = $("pixelImg");
+        if (img.dataset.blobUrl) URL.revokeObjectURL(img.dataset.blobUrl);
+        img.dataset.blobUrl = url;
+        img.src = url;
+
+        const gw = Number(resp.headers.get("X-Pixel-Width") || 0);
+        const gh = Number(resp.headers.get("X-Pixel-Height") || 0);
+        const colors = resp.headers.get("X-Pixel-Colors") || "-";
+        const ms = resp.headers.get("X-Render-Ms") || "-";
+        const hexRaw = resp.headers.get("X-Palette-Hex") || "";
+        state.gridW = gw;
+        state.gridH = gh;
+        $("metricsFoot").textContent = `${gw}×${gh} · ${colors} 色 · ${ms} ms`;
+        renderPaletteBar(hexRaw ? hexRaw.split(",") : []);
+        applyZoom();
+      } catch (e) {
+        if (e.name !== "AbortError") showError(String(e));
+      }
+    }
+
+    function schedulePreview() {
+      syncReadouts();
+      clearTimeout(state.debounceTimer);
+      state.debounceTimer = setTimeout(refreshPreview, 60);
+    }
+
+    function setSession(session) {
+      state.session = session;
+      const has = Boolean(session);
+      $("dropzone").classList.toggle("hidden", has);
+      $("previewContainer").classList.toggle("hidden", !has);
+      $("splitBtn").disabled = !has;
+      $("exportPngBtn").disabled = !has;
+      $("exportWebpBtn").disabled = !has;
+      $("exportMp4Btn").disabled = !has;
+      $("exportGifBtn").disabled = !has;
+      $("videoResultWrap").classList.add("hidden");
+
+      if (!session) {
+        $("fileMeta").textContent = "未加载文件";
+        $("metricsFoot").textContent = "等待加载媒体";
+        renderPaletteBar([]);
+        return;
+      }
+
+      const kindText = session.is_video
+        ? `${session.width}×${session.height} · ${session.fps.toFixed(1)} fps`
+        : `${session.width}×${session.height}`;
+      $("fileMeta").textContent = `${session.filename} (${kindText})`;
+
+      $("videoBanner").classList.toggle("hidden", !session.is_video);
+      $("videoSection").classList.toggle("hidden", !session.is_video);
+      $("photoExportBtns").classList.toggle("hidden", session.is_video);
+      $("videoExportBtns").classList.toggle("hidden", !session.is_video);
+
+      $("origImg").src = `/api/original?id=${encodeURIComponent(session.id)}&t=${Date.now()}`;
+      applySplit();
+      refreshPreview();
+    }
+
+    async function uploadFile(file) {
+      if (!file) return;
+      showError("");
+      $("metricsFoot").textContent = "正在加载文件...";
+      try {
+        const resp = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, {
+          method: "POST",
+          body: file
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          showError(data.error || "文件加载失败");
+          return;
+        }
+        setSession(data.session);
+      } catch (e) {
+        showError(`上传失败: ${e}`);
+      }
+    }
+
+    async function exportArtifact(format) {
+      if (!state.session) return;
+      showError("");
+      const btns = [$("exportPngBtn"), $("exportWebpBtn"), $("exportMp4Btn"), $("exportGifBtn")];
+      btns.forEach((b) => { b.disabled = true; });
+      const prevFoot = $("metricsFoot").textContent;
+      $("metricsFoot").textContent = format === "mp4" || format === "gif" ? "正在渲染完整视频，请稍候..." : "正在导出...";
+
+      try {
+        const q = buildQueryParams({ format });
+        const resp = await fetch(`/api/export?${q.toString()}`, { method: "POST" });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({ error: `导出失败 (${resp.status})` }));
+          showError(err.error || "导出失败");
+          $("metricsFoot").textContent = prevFoot;
+          return;
+        }
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const stem = state.session.filename.replace(/\.[^.]+$/, "");
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${stem}-pixel.${format}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+
+        if (format === "mp4") {
+          const player = $("videoResultPlayer");
+          if (player.dataset.blobUrl) URL.revokeObjectURL(player.dataset.blobUrl);
+          player.dataset.blobUrl = url;
+          player.src = url;
+          $("videoResultWrap").classList.remove("hidden");
+        } else {
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+        }
+        $("metricsFoot").textContent = prevFoot;
+      } catch (e) {
+        showError(`导出失败: ${e}`);
+        $("metricsFoot").textContent = prevFoot;
+      } finally {
+        btns.forEach((b) => { b.disabled = false; });
+      }
+    }
+
+    // Bind preset radios
+    document.querySelectorAll('input[name="style"]').forEach((radio) => {
+      radio.addEventListener("change", () => {
+        const p = PRESETS[radio.value];
+        if (!p) return;
+        widthSlider.value = p.width;
+        paletteSelect.value = p.palette;
+        colorsSlider.value = p.colors;
+        document.querySelector(`input[name="dither"][value="${p.dither}"]`).checked = true;
+        strengthSlider.value = p.strength;
+        cleanupCheck.checked = p.cleanup;
+        schedulePreview();
+      });
+    });
+
+    [widthSlider, colorsSlider, strengthSlider].forEach((s) => {
+      s.addEventListener("input", schedulePreview);
+    });
+    stabilitySlider.addEventListener("input", syncReadouts);
+    paletteSelect.addEventListener("change", schedulePreview);
+    cleanupCheck.addEventListener("change", schedulePreview);
+    document.querySelectorAll('input[name="dither"]').forEach((r) => {
+      r.addEventListener("change", schedulePreview);
+    });
+
+    // Zoom controls
+    document.querySelectorAll("[data-zoom]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.zoom = btn.dataset.zoom;
+        document.querySelectorAll("[data-zoom]").forEach((b) => {
+          b.setAttribute("aria-pressed", String(b === btn));
+        });
+        applyZoom();
+      });
+    });
+
+    // Split comparison drag
+    $("splitBtn").addEventListener("click", () => {
+      state.splitEnabled = !state.splitEnabled;
+      applySplit();
+    });
+
+    const frameEl = $("canvasFrame");
+    let draggingSplit = false;
+    const updateSplitFromClientX = (clientX) => {
+      const rect = frameEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      state.splitPct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+      applySplit();
+    };
+    frameEl.addEventListener("pointerdown", (e) => {
+      if (!state.splitEnabled) return;
+      draggingSplit = true;
+      frameEl.setPointerCapture(e.pointerId);
+      updateSplitFromClientX(e.clientX);
+    });
+    frameEl.addEventListener("pointermove", (e) => {
+      if (draggingSplit) updateSplitFromClientX(e.clientX);
+    });
+    frameEl.addEventListener("pointerup", () => { draggingSplit = false; });
+
+    // File upload & drag-drop
+    $("uploadBtn").addEventListener("click", () => $("fileInput").click());
+    $("dropzone").addEventListener("click", () => $("fileInput").click());
+    $("dropzone").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        $("fileInput").click();
+      }
+    });
+    $("fileInput").addEventListener("change", (e) => {
+      if (e.target.files && e.target.files[0]) uploadFile(e.target.files[0]);
+      e.target.value = "";
+    });
+
+    const viewport = $("viewport");
+    window.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      viewport.classList.add("drag-over");
+    });
+    window.addEventListener("dragleave", (e) => {
+      if (e.relatedTarget === null) viewport.classList.remove("drag-over");
+    });
+    window.addEventListener("drop", (e) => {
+      e.preventDefault();
+      viewport.classList.remove("drag-over");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]) {
+        uploadFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    // Export actions
+    $("exportPngBtn").addEventListener("click", () => exportArtifact("png"));
+    $("exportWebpBtn").addEventListener("click", () => exportArtifact("webp"));
+    $("exportMp4Btn").addEventListener("click", () => exportArtifact("mp4"));
+    $("exportGifBtn").addEventListener("click", () => exportArtifact("gif"));
+    $("exportHexBtn").addEventListener("click", () => {
+      if (!state.paletteHex.length) return;
+      const content = state.paletteHex.join("\n") + "\n";
+      const blob = new Blob([content], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "palette.hex";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+    });
+
+    // Initial load
+    syncReadouts();
+    fetch("/api/state")
+      .then((r) => r.json())
+      .then((data) => { if (data.session) setSession(data.session); })
+      .catch(() => {});
+  </script>
+</body>
+</html>
