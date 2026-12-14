@@ -1,6 +1,7 @@
 use rayon::prelude::*;
 
-use crate::config::PixelConfig;
+use crate::color::Oklab;
+use crate::config::{PixelConfig, SamplerMode};
 use crate::grid::{OklabGrid, RgbGrid};
 
 pub fn target_height(src_w: u32, src_h: u32, target_w: u32) -> u32 {
@@ -265,30 +266,209 @@ pub fn unsharp_oklab_l(src: &RgbGrid, amount: f32, sigma: f32) -> RgbGrid {
     lab_grid.to_rgb()
 }
 
+pub fn slic_grid_aligned(
+    src_4x: &RgbGrid,
+    stride: u32,
+    compactness: f32,
+    iterations: usize,
+) -> OklabGrid {
+    let s = stride.max(1) as usize;
+    let gw = (src_4x.width as usize / s).max(1);
+    let gh = (src_4x.height as usize / s).max(1);
+    let hi_w = gw * s;
+    let hi_h = gh * s;
+
+    let full_lab = src_4x.to_oklab();
+    let src_w = src_4x.width as usize;
+    let mut lab_hi = Vec::with_capacity(hi_w * hi_h);
+    for y in 0..hi_h {
+        let row = &full_lab.pixels[y * src_w..y * src_w + hi_w];
+        lab_hi.extend_from_slice(row);
+    }
+
+    let s_f = s as f32;
+    let num_cells = gw * gh;
+    let mut grid_cx = vec![0.0_f32; num_cells];
+    let mut grid_cy = vec![0.0_f32; num_cells];
+    let mut clab = vec![
+        Oklab {
+            l: 0.0,
+            a: 0.0,
+            b: 0.0
+        };
+        num_cells
+    ];
+
+    for r in 0..gh {
+        for c in 0..gw {
+            let idx = r * gw + c;
+            grid_cx[idx] = (c as f32 + 0.5) * s_f - 0.5;
+            grid_cy[idx] = (r as f32 + 0.5) * s_f - 0.5;
+            let mut sum_l = 0.0_f32;
+            let mut sum_a = 0.0_f32;
+            let mut sum_b = 0.0_f32;
+            for dy in 0..s {
+                for dx in 0..s {
+                    let px = lab_hi[(r * s + dy) * hi_w + (c * s + dx)];
+                    sum_l += px.l;
+                    sum_a += px.a;
+                    sum_b += px.b;
+                }
+            }
+            let inv = 1.0 / (s * s) as f32;
+            clab[idx] = Oklab {
+                l: sum_l * inv,
+                a: sum_a * inv,
+                b: sum_b * inv,
+            };
+        }
+    }
+
+    let spatial_weight = (compactness / s_f) * (compactness / s_f);
+    let mut assigned = vec![0_u32; hi_w * hi_h];
+
+    for _ in 0..iterations {
+        assigned
+            .par_chunks_mut(hi_w)
+            .enumerate()
+            .for_each(|(y, out_row)| {
+                let yf = y as f32;
+                let r0 = (y / s).min(gh - 1) as isize;
+                for (x, dst) in out_row.iter_mut().enumerate() {
+                    let xf = x as f32;
+                    let c0 = (x / s).min(gw - 1) as isize;
+                    let px = lab_hi[y * hi_w + x];
+                    let mut best_dist = f32::INFINITY;
+                    let mut best_cell = 0_u32;
+
+                    for dr in -1..=1 {
+                        let rr = (r0 + dr).clamp(0, gh as isize - 1) as usize;
+                        for dc in -1..=1 {
+                            let cc = (c0 + dc).clamp(0, gw as isize - 1) as usize;
+                            let cid = rr * gw + cc;
+                            let d_lab = px.distance_sq(clab[cid]);
+                            let dx = xf - grid_cx[cid];
+                            let dy = yf - grid_cy[cid];
+                            let dist = d_lab + spatial_weight * (dx * dx + dy * dy);
+                            if dist < best_dist {
+                                best_dist = dist;
+                                best_cell = cid as u32;
+                            }
+                        }
+                    }
+                    *dst = best_cell;
+                }
+            });
+
+        let mut counts = vec![0_u32; num_cells];
+        let mut sum_x = vec![0.0_f64; num_cells];
+        let mut sum_y = vec![0.0_f64; num_cells];
+        let mut sum_l = vec![0.0_f64; num_cells];
+        let mut sum_a = vec![0.0_f64; num_cells];
+        let mut sum_b = vec![0.0_f64; num_cells];
+
+        for y in 0..hi_h {
+            for x in 0..hi_w {
+                let idx = y * hi_w + x;
+                let cid = assigned[idx] as usize;
+                let px = lab_hi[idx];
+                counts[cid] += 1;
+                sum_x[cid] += x as f64;
+                sum_y[cid] += y as f64;
+                sum_l[cid] += f64::from(px.l);
+                sum_a[cid] += f64::from(px.a);
+                sum_b[cid] += f64::from(px.b);
+            }
+        }
+
+        for r in 0..gh {
+            for c in 0..gw {
+                let cid = r * gw + c;
+                if counts[cid] > 0 {
+                    let inv = 1.0 / f64::from(counts[cid]);
+                    grid_cx[cid] = (sum_x[cid] * inv) as f32;
+                    grid_cy[cid] = (sum_y[cid] * inv) as f32;
+                    clab[cid] = Oklab {
+                        l: (sum_l[cid] * inv) as f32,
+                        a: (sum_a[cid] * inv) as f32,
+                        b: (sum_b[cid] * inv) as f32,
+                    };
+                } else {
+                    grid_cx[cid] = (c as f32 + 0.5) * s_f - 0.5;
+                    grid_cy[cid] = (r as f32 + 0.5) * s_f - 0.5;
+                }
+            }
+        }
+
+        if gh > 2 && gw > 2 {
+            let prev_cx = grid_cx.clone();
+            let prev_cy = grid_cy.clone();
+            for r in 1..(gh - 1) {
+                for c in 1..(gw - 1) {
+                    let cid = r * gw + c;
+                    let mx = 0.25
+                        * (prev_cx[(r - 1) * gw + c]
+                            + prev_cx[(r + 1) * gw + c]
+                            + prev_cx[r * gw + (c - 1)]
+                            + prev_cx[r * gw + (c + 1)]);
+                    let my = 0.25
+                        * (prev_cy[(r - 1) * gw + c]
+                            + prev_cy[(r + 1) * gw + c]
+                            + prev_cy[r * gw + (c - 1)]
+                            + prev_cy[r * gw + (c + 1)]);
+                    grid_cx[cid] = (0.6 * prev_cx[cid] + 0.4 * mx).clamp(0.0, (hi_w - 1) as f32);
+                    grid_cy[cid] = (0.6 * prev_cy[cid] + 0.4 * my).clamp(0.0, (hi_h - 1) as f32);
+                }
+            }
+        }
+    }
+
+    OklabGrid {
+        width: gw as u32,
+        height: gh as u32,
+        pixels: clab,
+    }
+}
+
 pub fn prepare_working_grid(src: &RgbGrid, cfg: &PixelConfig) -> OklabGrid {
     let w = cfg.width.get();
     let h = target_height(src.width, src.height, w);
-    let pre = if src.width > 4 * w {
-        resize_area(src, 4 * w, 4 * h)
-    } else {
-        src.clone()
-    };
-    let smoothed = bilateral_filter(
-        &pre,
-        cfg.bilateral_radius,
-        cfg.bilateral_sigma_color,
-        cfg.bilateral_sigma_space,
-    );
-    let sharpened = unsharp_oklab_l(&smoothed, cfg.unsharp_amount, cfg.unsharp_sigma);
-    let low = resize_area(&sharpened, w, h);
-    low.to_oklab()
+    match cfg.sampler {
+        SamplerMode::Slic => {
+            let hi = resize_area(src, 4 * w, 4 * h);
+            let smoothed = bilateral_filter(
+                &hi,
+                cfg.bilateral_radius,
+                cfg.bilateral_sigma_color,
+                cfg.bilateral_sigma_space,
+            );
+            let sharpened = unsharp_oklab_l(&smoothed, cfg.unsharp_amount, cfg.unsharp_sigma);
+            slic_grid_aligned(&sharpened, 4, 0.08, 10)
+        }
+        SamplerMode::Area => {
+            let pre = if src.width > 4 * w {
+                resize_area(src, 4 * w, 4 * h)
+            } else {
+                src.clone()
+            };
+            let smoothed = bilateral_filter(
+                &pre,
+                cfg.bilateral_radius,
+                cfg.bilateral_sigma_color,
+                cfg.bilateral_sigma_space,
+            );
+            let sharpened = unsharp_oklab_l(&smoothed, cfg.unsharp_amount, cfg.unsharp_sigma);
+            let low = resize_area(&sharpened, w, h);
+            low.to_oklab()
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::grid::RgbGrid;
 
-    use super::{bilateral_filter, resize_area, target_height};
+    use super::{bilateral_filter, resize_area, slic_grid_aligned, target_height};
 
     #[test]
     fn target_height_preserves_aspect_ratio_and_clamps_to_one() {
@@ -328,5 +508,20 @@ mod tests {
         let out = bilateral_filter(&src, 2, 28.0, 28.0);
         assert!(out.pixels[6 * 12 + 5][0] <= 15);
         assert!(out.pixels[6 * 12 + 6][0] >= 240);
+    }
+
+    #[test]
+    fn slic_grid_aligned_preserves_sharp_step_edge_and_dimensions() {
+        let mut pixels = vec![[15, 20, 25]; 32 * 32];
+        for y in 0..32 {
+            for x in 16..32 {
+                pixels[y * 32 + x] = [240, 235, 230];
+            }
+        }
+        let src = RgbGrid::new(32, 32, pixels).unwrap();
+        let out = slic_grid_aligned(&src, 4, 0.08, 10);
+        assert_eq!((out.width, out.height), (8, 8));
+        assert!(out.pixels[4 * 8 + 3].l < 0.25);
+        assert!(out.pixels[4 * 8 + 4].l > 0.85);
     }
 }

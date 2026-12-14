@@ -7,7 +7,14 @@ use crate::grid::BuiltinPalette;
 pub enum StylePreset {
     Realistic,
     Balanced,
+    Abstract,
     Retro,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamplerMode {
+    Area,
+    Slic,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +93,7 @@ pub struct PixelConfig {
     pub bilateral_sigma_space: f32,
     pub unsharp_amount: f32,
     pub unsharp_sigma: f32,
+    pub sampler: SamplerMode,
     pub orphan_cleanup: bool,
     pub scale: ScaleMode,
 }
@@ -103,6 +111,7 @@ impl PixelConfig {
                 bilateral_sigma_space: 28.0,
                 unsharp_amount: 0.35,
                 unsharp_sigma: 1.2,
+                sampler: SamplerMode::Area,
                 orphan_cleanup: true,
                 scale: ScaleMode::Auto,
             },
@@ -116,6 +125,21 @@ impl PixelConfig {
                 bilateral_sigma_space: 42.0,
                 unsharp_amount: 0.45,
                 unsharp_sigma: 1.2,
+                sampler: SamplerMode::Area,
+                orphan_cleanup: true,
+                scale: ScaleMode::Auto,
+            },
+            StylePreset::Abstract => Self {
+                width: NonZeroU32::new(96).expect("96 > 0"),
+                palette: PaletteSpec::Adaptive(24),
+                dither: DitherMode::None,
+                dither_strength: 0.0,
+                bilateral_radius: 2,
+                bilateral_sigma_color: 24.0,
+                bilateral_sigma_space: 24.0,
+                unsharp_amount: 0.0,
+                unsharp_sigma: 1.2,
+                sampler: SamplerMode::Slic,
                 orphan_cleanup: true,
                 scale: ScaleMode::Auto,
             },
@@ -129,6 +153,7 @@ impl PixelConfig {
                 bilateral_sigma_space: 35.0,
                 unsharp_amount: 0.35,
                 unsharp_sigma: 1.2,
+                sampler: SamplerMode::Area,
                 orphan_cleanup: true,
                 scale: ScaleMode::Auto,
             },

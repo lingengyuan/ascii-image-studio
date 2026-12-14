@@ -12,6 +12,7 @@ use crate::video;
 pub enum StyleArg {
     Realistic,
     Balanced,
+    Abstract,
     Retro,
 }
 
@@ -20,6 +21,7 @@ impl From<StyleArg> for StylePreset {
         match arg {
             StyleArg::Realistic => Self::Realistic,
             StyleArg::Balanced => Self::Balanced,
+            StyleArg::Abstract => Self::Abstract,
             StyleArg::Retro => Self::Retro,
         }
     }
@@ -56,7 +58,7 @@ pub struct Cli {
     #[arg(short = 'o', long)]
     pub output: Option<PathBuf>,
 
-    /// 风格预设：realistic（高细节写实）、balanced（均衡颗粒）、retro（复古色板）
+    /// 风格预设：realistic（高细节写实）、balanced（均衡颗粒）、abstract（SLIC 超像素）、retro（复古色板）
     #[arg(long, value_enum, default_value = "realistic")]
     pub style: StyleArg,
 

@@ -145,6 +145,20 @@ fn presets_and_custom_hex_palette_restrict_output_colors() {
     let r_img = image::open(&retro_out).unwrap().to_rgb8();
     assert_eq!(r_img.width(), 128 * 8);
 
+    let abstract_out = temp.path("abstract.png");
+    assert_success(&run(&[
+        path_str(&input),
+        "--style",
+        "abstract",
+        "-o",
+        path_str(&abstract_out),
+    ]));
+    let a_img = image::open(&abstract_out).unwrap().to_rgb8();
+    // 96px wide -> Auto scale=10 -> 960px wide
+    assert_eq!(a_img.width(), 960);
+    let a_unique: HashSet<[u8; 3]> = a_img.pixels().map(|p| p.0).collect();
+    assert!(!a_unique.is_empty() && a_unique.len() <= 24);
+
     let hex_file = temp.path("custom.hex");
     fs::write(&hex_file, "#000000\n#ffffff\n#ff0000\n").unwrap();
     let hex_out = temp.path("custom.png");

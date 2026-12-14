@@ -5,7 +5,7 @@ use std::process::{Child, Command, Stdio};
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::color::Oklab;
-use crate::config::{PaletteSpec, PixelConfig, VideoConfig};
+use crate::config::{PaletteSpec, PixelConfig, SamplerMode, VideoConfig};
 use crate::grid::{OklabGrid, Palette, PixelGrid, RgbGrid};
 use crate::{palette, preprocess, quantize};
 
@@ -372,8 +372,13 @@ pub fn process_video(
 
     let grid_w = cfg.width.get();
     let grid_h = preprocess::target_height(info.width, info.height, grid_w);
-    let pre_w = info.width.min(4 * grid_w);
-    let pre_h = preprocess::target_height(info.width, info.height, pre_w);
+    let (pre_w, pre_h) = match cfg.sampler {
+        SamplerMode::Slic => (4 * grid_w, 4 * grid_h),
+        SamplerMode::Area => {
+            let pw = info.width.min(4 * grid_w);
+            (pw, preprocess::target_height(info.width, info.height, pw))
+        }
+    };
 
     let scale = match format {
         VideoOutputFormat::Gif => cfg.scale.resolve_for_gif(grid_w),
@@ -558,7 +563,10 @@ pub fn process_video(
             );
             let sharpened =
                 preprocess::unsharp_oklab_l(&smoothed, cfg.unsharp_amount, cfg.unsharp_sigma);
-            let mut working = preprocess::resize_area(&sharpened, grid_w, grid_h).to_oklab();
+            let mut working = match cfg.sampler {
+                SamplerMode::Slic => preprocess::slic_grid_aligned(&sharpened, 4, 0.08, 10),
+                SamplerMode::Area => preprocess::resize_area(&sharpened, grid_w, grid_h).to_oklab(),
+            };
 
             if let Some(ref prev_w) = prev_working {
                 working = quantize::temporal_smooth_working(&working, prev_w, video_cfg.stability);
