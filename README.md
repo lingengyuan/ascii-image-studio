@@ -6,7 +6,7 @@
 
 ## 环境要求
 
-Rust 1.85 或更高版本（edition 2024）。
+Rust 1.88 或更高版本（edition 2024）。
 
 ## 构建与使用
 
@@ -33,6 +33,7 @@ cargo build --release
 | --- | ---: | --- | --- | --- |
 | `realistic`（默认） | 192 px | 48 色自适应 Oklab | Bayer 4x4（强度 0.45） | 人物神态、风景光影与写实细节 |
 | `balanced` | 144 px | 32 色自适应 Oklab | 16x16 蓝噪声（强度 0.50） | 均衡像素颗粒与柔和渐变过渡 |
+| `abstract` | 96 px | 24 色自适应 Oklab | 无抖动（Gerstner SLIC 超像素） | 手绘点绘感与大块面轮廓抽象 |
 | `retro` | 128 px | ENDESGA-32 固定色板 | Bayer 4x4（强度 0.60） | 复古游戏风格色调 |
 
 ### 参数说明
@@ -40,7 +41,7 @@ cargo build --release
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `-o, --output` | `<文件名>-pixel.png/.mp4/.gif` | 图片支持 `.png`、`.webp`、`.jpg`、`.jpeg`、`.bmp`；视频支持 `.mp4`、`.mov`、`.mkv`、`.webm`、`.gif` |
-| `--style` | `realistic` | 预设风格：`realistic`、`balanced`、`retro` |
+| `--style` | `realistic` | 预设风格：`realistic`、`balanced`、`abstract`、`retro` |
 | `-w, --width` | 按预设（192） | 逻辑像素列数，覆盖预设宽度 |
 | `-c, --colors` | 按预设（48） | 自适应色板颜色数量（2 到 256），与 `--palette` 互斥 |
 | `--palette` | 无 | 内置色板（`endesga32`、`pico8`、`gameboy`）或 `.hex` 色板文件 |
@@ -51,6 +52,18 @@ cargo build --release
 | `--fps` | 源帧率（GIF 上限 15） | 视频输出帧率（1.0 到 240.0） |
 | `--stability` | `0.5` | 视频时序抗闪烁强度（0.0 关闭，1.0 最强） |
 | `--no-audio` | 关闭 | 视频输出不保留音轨 |
+| `--ui` | 关闭 | 启动本地网页实时调参预览界面 |
+| `--port` | `7860` | 本地网页服务端口（`0` 为随机空闲端口） |
+| `--no-open` | 关闭 | 启动网页界面时不自动打开浏览器 |
+
+### 本地网页预览界面（`--ui`）
+
+```bash
+./target/release/ascii-image-studio --ui
+./target/release/ascii-image-studio --ui photo.jpg
+```
+
+支持拖拽或选择本地照片与视频、实时切换 `写实 V1` / `均衡 V2` / `超像素 V3` / `复古 V4` 预设、拖动分割线对照原图、点选或导出 `.hex` 色板，并直接导出 PNG、WebP、MP4 或 GIF。
 
 ## 处理管线
 
