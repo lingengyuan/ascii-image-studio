@@ -238,10 +238,7 @@ pub fn is_scene_cut(prev: &OklabGrid, cur: &OklabGrid, frames_in_shot: u64) -> b
 }
 
 fn bytes_to_rgb_grid(buf: &[u8], width: u32, height: u32) -> RgbGrid {
-    let mut pixels = Vec::with_capacity((width as usize) * (height as usize));
-    for chunk in buf.chunks_exact(3) {
-        pixels.push([chunk[0], chunk[1], chunk[2]]);
-    }
+    let pixels = buf.as_chunks::<3>().0.to_vec();
     RgbGrid {
         width,
         height,
