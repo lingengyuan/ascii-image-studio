@@ -1,221 +1,222 @@
-use std::io::IsTerminal;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
+use anyhow::{Result, bail, ensure};
 use clap::{Parser, ValueEnum};
 
-use crate::tone::ToneMap;
-
-pub const DEFAULT_WIDTH: u32 = 160;
+use crate::config::{DitherMode, PaletteSpec, PixelConfig, ScaleMode, StylePreset};
+use crate::grid::BuiltinPalette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
-pub enum Charset {
-    Ascii,
-    Braille,
-    Blocks,
-    Sextant,
+pub enum StyleArg {
+    Realistic,
+    Balanced,
+    Retro,
+}
+
+impl From<StyleArg> for StylePreset {
+    fn from(arg: StyleArg) -> Self {
+        match arg {
+            StyleArg::Realistic => Self::Realistic,
+            StyleArg::Balanced => Self::Balanced,
+            StyleArg::Retro => Self::Retro,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum DitherArg {
+    None,
+    Bayer,
+    BlueNoise,
+}
+
+impl From<DitherArg> for DitherMode {
+    fn from(arg: DitherArg) -> Self {
+        match arg {
+            DitherArg::None => Self::None,
+            DitherArg::Bayer => Self::Bayer4,
+            DitherArg::BlueNoise => Self::BlueNoise16,
+        }
+    }
 }
 
 #[derive(Debug, Parser)]
 #[command(
     name = "ascii-image-studio",
     version,
-    about = "将图片转换为黑底 ASCII 或盲文字符画"
+    about = "将照片转换为保留细节与真实色彩的像素风格图像"
 )]
 pub struct Cli {
     /// 输入图片路径
-    pub input_image: PathBuf,
+    pub input: PathBuf,
 
-    /// 字符集：ascii、braille、blocks 或 sextant；sextant 终端显示需字体覆盖 U+1FB00–U+1FB6F
-    #[arg(long, value_enum, default_value = "ascii")]
-    pub charset: Charset,
-
-    /// 对 blocks/sextant 使用精确双色掩码匹配
-    #[arg(long, conflicts_with_all = ["dither", "refine", "aiss", "braille"])]
-    pub dual_color: bool,
-
-    /// 输出字符列数；终端输出默认取窗口宽度，文件输出默认 160
-    #[arg(short = 'w', long, value_parser = positive_u32)]
-    pub width: Option<u32>,
-
-    /// 输出文件路径；支持 .txt、.ans 和黑底 .png
+    /// 输出文件路径（支持 .png、.webp、.jpg、.bmp）；省略时输出到当前目录 <文件名>-pixel.png
     #[arg(short = 'o', long)]
     pub output: Option<PathBuf>,
 
-    /// 对比度幂指数，作用于色调映射后的亮度
-    #[arg(short = 'c', long, default_value_t = 1.3, value_parser = positive_finite_f32)]
-    pub contrast: f32,
+    /// 风格预设：realistic（高细节写实）、balanced（均衡颗粒）、retro（复古色板）
+    #[arg(long, value_enum, default_value = "realistic")]
+    pub style: StyleArg,
 
-    /// 亮度色调映射：clahe 为局部均衡，global 为全局拉伸（旧版色调曲线）
-    #[arg(long, value_enum, default_value = "clahe")]
-    pub tone_map: ToneMap,
+    /// 逻辑像素宽度（像素格列数）
+    #[arg(short = 'w', long, value_parser = parse_nonzero_u32)]
+    pub width: Option<NonZeroU32>,
 
-    /// 外部邻域方向锐化指数
-    #[arg(short = 'd', long, default_value_t = 2.5, value_parser = positive_finite_f32)]
-    pub dir_crunch: f32,
+    /// 自适应色板颜色数量（2 到 256）
+    #[arg(short = 'c', long, conflicts_with = "palette", value_parser = parse_color_count)]
+    pub colors: Option<u16>,
 
-    /// 有符号 DoG 锐化权重；0 表示关闭
-    #[arg(short = 'e', long, default_value_t = 0.25, value_parser = unit_interval_finite_f32)]
-    pub edge_weight: f32,
-
-    /// 启用 3 轮 RGF 纹理预平滑：σ_s=4.5 px，σ_r=0.1
+    /// 固定色板名称（endesga32、pico8、gameboy）或 .hex 色板文件路径
     #[arg(long)]
-    pub rgf: bool,
+    pub palette: Option<String>,
 
-    /// 启用抖动：ASCII 用 Ostromoukhov 三邻域扩散，盲文用 16x16 蓝噪声
+    /// 过渡带抖动算法
+    #[arg(long, value_enum)]
+    pub dither: Option<DitherArg>,
+
+    /// 过渡带抖动强度（0.0 到 1.0）
+    #[arg(long, value_parser = parse_unit_f32)]
+    pub dither_strength: Option<f32>,
+
+    /// 整数最近邻放大倍数；省略时自动缩放到约 960 px 宽
+    #[arg(short = 's', long, value_parser = parse_nonzero_u32)]
+    pub scale: Option<NonZeroU32>,
+
+    /// 关闭对比度保护的孤立 1x1 像素清理
     #[arg(long)]
-    pub dither: bool,
-
-    /// 网格级连续性细化：对 6D 匹配结果做 3 轮棋盘式候选重选，不使用抖动
-    #[arg(long, conflicts_with_all = ["dither", "braille"])]
-    pub refine: bool,
-
-    /// 用 AISS 边缘描述子重排 6D 候选；弱边缘或空白单元回退到纯 6D
-    #[arg(long, conflicts_with_all = ["dither", "braille", "refine"])]
-    pub aiss: bool,
-
-    /// 保留原图高亮像素颜色
-    #[arg(long)]
-    pub color: bool,
-
-    /// 使用 2x4 盲文点阵字符
-    #[arg(long)]
-    pub braille: bool,
-
-    /// 仅供评测导出最终亮度，正常渲染不使用
-    #[arg(long, hide = true)]
-    pub dump_processed: Option<PathBuf>,
-
-    /// 仅供诊断导出平滑后的方向场，正常渲染不使用
-    #[arg(long, hide = true)]
-    pub dump_direction: Option<PathBuf>,
+    pub no_cleanup: bool,
 }
 
-/// 显式宽度优先；文件输出固定 160；只有终端输出才使用窗口列数。
-pub fn resolve_width(
-    explicit: Option<u32>,
-    output: Option<&Path>,
-    terminal_columns: Option<u32>,
-) -> u32 {
-    if let Some(width) = explicit {
-        return width;
+impl Cli {
+    pub fn into_config(&self) -> Result<(PixelConfig, PathBuf)> {
+        let mut cfg = PixelConfig::from_preset(self.style.into());
+        if let Some(w) = self.width {
+            cfg.width = w;
+        }
+        if let Some(colors) = self.colors {
+            cfg.palette = PaletteSpec::Adaptive(colors);
+        }
+        if let Some(ref spec) = self.palette {
+            cfg.palette = parse_palette_spec(spec)?;
+        }
+        if let Some(dither) = self.dither {
+            cfg.dither = dither.into();
+        }
+        if let Some(strength) = self.dither_strength {
+            ensure!(
+                strength.is_finite() && (0.0..=1.0).contains(&strength),
+                "dither-strength 必须在 0.0 到 1.0 之间"
+            );
+            cfg.dither_strength = strength;
+        }
+        if let Some(scale) = self.scale {
+            cfg.scale = ScaleMode::Fixed(scale);
+        }
+        if self.no_cleanup {
+            cfg.orphan_cleanup = false;
+        }
+
+        let output = match &self.output {
+            Some(path) => path.clone(),
+            None => default_output_path(&self.input)?,
+        };
+        Ok((cfg, output))
     }
-    if output.is_some() {
-        return DEFAULT_WIDTH;
-    }
-    terminal_columns.unwrap_or(DEFAULT_WIDTH).max(1)
 }
 
-/// 只在标准输出连接真实终端时查询窗口列数。
-pub fn terminal_columns() -> Option<u32> {
-    if !std::io::stdout().is_terminal() {
-        return None;
+fn default_output_path(input: &Path) -> Result<PathBuf> {
+    let stem = input
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty());
+    match stem {
+        Some(name) => Ok(PathBuf::from(format!("{name}-pixel.png"))),
+        None => bail!("无法从输入路径推导默认输出文件名，请通过 -o 指定输出路径"),
     }
-    terminal_size::terminal_size().map(|(width, _)| u32::from(width.0).max(1))
 }
 
-fn positive_u32(value: &str) -> Result<u32, String> {
+fn parse_palette_spec(spec: &str) -> Result<PaletteSpec> {
+    match spec.to_ascii_lowercase().as_str() {
+        "endesga32" => Ok(PaletteSpec::Builtin(BuiltinPalette::Endesga32)),
+        "pico8" => Ok(PaletteSpec::Builtin(BuiltinPalette::Pico8)),
+        "gameboy" => Ok(PaletteSpec::Builtin(BuiltinPalette::Gameboy)),
+        _ => {
+            let path = PathBuf::from(spec);
+            ensure!(
+                path.is_file(),
+                "未知内置色板 {spec:?}，且文件不存在（内置支持 endesga32、pico8、gameboy）"
+            );
+            Ok(PaletteSpec::File(path))
+        }
+    }
+}
+
+fn parse_nonzero_u32(value: &str) -> Result<NonZeroU32, String> {
     let parsed = value
         .parse::<u32>()
-        .map_err(|_| "宽度必须是大于 0 的整数".to_owned())?;
-    if parsed == 0 {
-        return Err("宽度必须大于 0".to_owned());
+        .map_err(|_| "必须是大于 0 的整数".to_owned())?;
+    NonZeroU32::new(parsed).ok_or_else(|| "必须大于 0".to_owned())
+}
+
+fn parse_color_count(value: &str) -> Result<u16, String> {
+    let parsed = value
+        .parse::<u16>()
+        .map_err(|_| "颜色数量必须是 2 到 256 的整数".to_owned())?;
+    if !(2..=256).contains(&parsed) {
+        return Err("颜色数量必须在 2 到 256 之间".to_owned());
     }
     Ok(parsed)
 }
 
-fn positive_finite_f32(value: &str) -> Result<f32, String> {
-    let parsed = parse_finite(value)?;
-    if parsed <= 0.0 {
-        return Err("参数必须大于 0".to_owned());
-    }
-    Ok(parsed)
-}
-
-fn unit_interval_finite_f32(value: &str) -> Result<f32, String> {
-    let parsed = parse_finite(value)?;
-    if !(0.0..=1.0).contains(&parsed) {
-        return Err("参数必须在 0 到 1 之间".to_owned());
-    }
-    Ok(parsed)
-}
-
-fn parse_finite(value: &str) -> Result<f32, String> {
+fn parse_unit_f32(value: &str) -> Result<f32, String> {
     let parsed = value
         .parse::<f32>()
         .map_err(|_| "参数必须是浮点数".to_owned())?;
-    if !parsed.is_finite() {
-        return Err("参数必须是有限浮点数".to_owned());
+    if !parsed.is_finite() || !(0.0..=1.0).contains(&parsed) {
+        return Err("参数必须在 0.0 到 1.0 之间".to_owned());
     }
     Ok(parsed)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::PathBuf;
 
     use clap::Parser;
 
-    use super::{Charset, Cli, DEFAULT_WIDTH, resolve_width};
-    use crate::tone::ToneMap;
+    use super::{Cli, StyleArg};
+    use crate::config::{DitherMode, PaletteSpec, ScaleMode};
 
     #[test]
-    fn defaults_match_cli_contract() {
-        let cli = Cli::try_parse_from(["tool", "input.png"]).unwrap();
-        assert_eq!(cli.width, None);
-        assert_eq!(cli.charset, Charset::Ascii);
-        assert!(!cli.dual_color);
-        assert_eq!(cli.contrast, 1.3);
-        assert_eq!(cli.tone_map, ToneMap::Clahe);
-        assert_eq!(cli.dir_crunch, 2.5);
-        assert_eq!(cli.edge_weight, 0.25);
-        assert!(!cli.refine);
-        assert!(!cli.aiss);
-        assert!(!cli.rgf);
+    fn defaults_match_v1_realistic_preset() {
+        let cli = Cli::try_parse_from(["tool", "photo.jpg"]).unwrap();
+        assert_eq!(cli.style, StyleArg::Realistic);
+        let (cfg, out) = cli.into_config().unwrap();
+        assert_eq!(cfg.width.get(), 192);
+        assert_eq!(cfg.palette, PaletteSpec::Adaptive(48));
+        assert_eq!(cfg.dither, DitherMode::Bayer4);
+        assert_eq!(cfg.scale, ScaleMode::Auto);
+        assert!(cfg.orphan_cleanup);
+        assert_eq!(out, PathBuf::from("photo-pixel.png"));
     }
 
     #[test]
-    fn refine_is_opt_in_and_conflicts_with_other_ascii_paths() {
-        let cli = Cli::try_parse_from(["tool", "input.png", "--refine"]).unwrap();
-        assert!(cli.refine);
-        assert!(Cli::try_parse_from(["tool", "input.png", "--refine", "--dither"]).is_err());
-        assert!(Cli::try_parse_from(["tool", "input.png", "--refine", "--braille"]).is_err());
-    }
-
-    #[test]
-    fn aiss_is_opt_in_and_conflicts_with_other_ascii_paths() {
-        let cli = Cli::try_parse_from(["tool", "input.png", "--aiss"]).unwrap();
-        assert!(cli.aiss);
-        for conflict in ["--dither", "--braille", "--refine"] {
-            assert!(
-                Cli::try_parse_from(["tool", "input.png", "--aiss", conflict]).is_err(),
-                "conflict={conflict}"
-            );
-        }
-    }
-
-    #[test]
-    fn width_resolution_prefers_explicit_then_terminal_then_file_default() {
-        let file = Path::new("out.txt");
-        assert_eq!(resolve_width(Some(40), None, Some(200)), 40);
-        assert_eq!(resolve_width(Some(40), Some(file), Some(200)), 40);
-        assert_eq!(resolve_width(None, None, Some(88)), 88);
-        assert_eq!(resolve_width(None, None, None), DEFAULT_WIDTH);
-        assert_eq!(resolve_width(None, Some(file), Some(200)), DEFAULT_WIDTH);
-        assert_eq!(resolve_width(None, Some(file), None), DEFAULT_WIDTH);
-        assert_eq!(resolve_width(None, None, Some(0)), 1);
-    }
-
-    #[test]
-    fn rejects_zero_and_non_finite_values() {
+    fn rejects_invalid_cli_arguments() {
         for args in [
-            vec!["tool", "input.png", "--width", "0"],
-            vec!["tool", "input.png", "--tone-map", "unknown"],
-            vec!["tool", "input.png", "--contrast", "0"],
-            vec!["tool", "input.png", "--contrast", "NaN"],
-            vec!["tool", "input.png", "--dir-crunch", "inf"],
-            vec!["tool", "input.png", "--edge-weight", "-0.1"],
-            vec!["tool", "input.png", "--edge-weight", "1.1"],
-            vec!["tool", "input.png", "--edge-weight", "NaN"],
+            vec!["tool", "photo.jpg", "--width", "0"],
+            vec!["tool", "photo.jpg", "--colors", "1"],
+            vec!["tool", "photo.jpg", "--colors", "257"],
+            vec![
+                "tool",
+                "photo.jpg",
+                "--colors",
+                "32",
+                "--palette",
+                "endesga32",
+            ],
+            vec!["tool", "photo.jpg", "--dither-strength", "1.5"],
+            vec!["tool", "photo.jpg", "--scale", "0"],
         ] {
             assert!(Cli::try_parse_from(args).is_err());
         }

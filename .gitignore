@@ -3,6 +3,3 @@
 /output/
 /qa/
 /tmp/
-*.ans
-!/assets/JetBrainsMono-Regular.ttf
-!/assets/OFL.txt
