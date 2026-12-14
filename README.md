@@ -1,6 +1,6 @@
 # ASCII Image Studio
 
-将照片转换为保留主体细节、光影层次与真实色彩的像素风格图像。
+将照片或视频转换为保留主体细节、光影层次与真实色彩的像素风格作品。
 
 > 原 ASCII 终端字符画版本已归档至 Git 标签 `v0.1-ascii-archive`。
 
@@ -21,7 +21,11 @@ cargo build --release
 ./target/release/ascii-image-studio photo.jpg --style balanced -o portrait.png
 ./target/release/ascii-image-studio photo.jpg --width 160 --colors 32 --dither blue-noise -o out.png
 ./target/release/ascii-image-studio photo.jpg --palette endesga32 -o retro.png
+./target/release/ascii-image-studio clip.mp4 -o clip-pixel.mp4
+./target/release/ascii-image-studio clip.mp4 --fps 12 --stability 0.6 -o clip-pixel.gif
 ```
+
+处理视频或 GIF 时需本机已安装 `ffmpeg` 与 `ffprobe`；仅处理静态图片时不依赖外部程序。
 
 ### 风格预设（`--style`）
 
@@ -35,15 +39,18 @@ cargo build --release
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `-o, --output` | `<文件名>-pixel.png` | 输出路径，支持 `.png`、`.webp`、`.jpg`、`.jpeg`、`.bmp` |
+| `-o, --output` | `<文件名>-pixel.png/.mp4/.gif` | 图片支持 `.png`、`.webp`、`.jpg`、`.jpeg`、`.bmp`；视频支持 `.mp4`、`.mov`、`.mkv`、`.webm`、`.gif` |
 | `--style` | `realistic` | 预设风格：`realistic`、`balanced`、`retro` |
 | `-w, --width` | 按预设（192） | 逻辑像素列数，覆盖预设宽度 |
 | `-c, --colors` | 按预设（48） | 自适应色板颜色数量（2 到 256），与 `--palette` 互斥 |
 | `--palette` | 无 | 内置色板（`endesga32`、`pico8`、`gameboy`）或 `.hex` 色板文件 |
 | `--dither` | 按预设（`bayer`） | 过渡带抖动算法：`none`、`bayer`、`blue-noise` |
 | `--dither-strength` | 按预设（0.45） | 过渡带抖动强度（0.0 到 1.0） |
-| `-s, --scale` | 自动（约 960 px 宽） | 整数最近邻放大倍数 |
+| `-s, --scale` | 自动 | 整数最近邻放大倍数（图片约 960 px 宽，视频偶数倍约 1280 px，GIF 约 640 px） |
 | `--no-cleanup` | 关闭 | 禁用对比度保护的孤立 1x1 像素清理 |
+| `--fps` | 源帧率（GIF 上限 15） | 视频输出帧率（1.0 到 240.0） |
+| `--stability` | `0.5` | 视频时序抗闪烁强度（0.0 关闭，1.0 最强） |
+| `--no-audio` | 关闭 | 视频输出不保留音轨 |
 
 ## 处理管线
 
@@ -52,6 +59,7 @@ cargo build --release
 3. **重要性加权 Oklab 色板提取**：结合色度与明度梯度权重在 Oklab 空间执行确定性 K-means++ 聚类，保住眼神光等高对比小面积关键色。
 4. **过渡带受控有序抖动**：只在近邻色板色过渡带按阈值矩阵混合，平坦区域保持整洁色块，高对比边界不产生棋盘噪点。
 5. **孤立像素清理与整数放大**：清理低对比 1x1 孤立杂点并保留高对比细节，最后按整数倍最近邻放大导出。
+6. **视频时序一致性**：对自适应色板先做镜头切分与镜头锁定色板提取，再结合运动门控 Oklab 时序平滑、色板滞回防闪烁与偶数倍 `yuv420p` 对齐编码。
 
 ## 示例
 
@@ -68,6 +76,7 @@ cargo build --release
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
+python3 scripts/verify_pixel.py
 ```
 
 CI 在推送和拉取请求时运行上述检查并构建 Linux x86_64、macOS arm64、macOS x86_64 与 Windows x86_64 二进制，配置见 `.github/workflows/ci.yml`。
